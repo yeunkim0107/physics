@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>자석·코일 상대 회전 시뮬레이션</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--ink:#1d2330;--mute:#5d6678;--line:#d5d9e2;--n:#d6453d;--s:#3b6fd4;--coil:#d98a00;--acc:#0f8a6d;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171d;--panel:#1d222b;--ink:#e8ebf2;--mute:#9aa3b5;--line:#343b49;--n:#ff6b61;--s:#6e9bff;--coil:#ffb52e;--acc:#3fd0a8}}
+:root[data-theme="dark"]{--bg:#14171d;--panel:#1d222b;--ink:#e8ebf2;--mute:#9aa3b5;--line:#343b49;--n:#ff6b61;--s:#6e9bff;--coil:#ffb52e;--acc:#3fd0a8}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans KR",system-ui,sans-serif;line-height:1.5}
+main{max-width:980px;margin:0 auto;padding:16px}
+h1{font-size:1.3rem;margin:0 0 4px}
+p.sub{margin:0 0 14px;color:var(--mute);font-size:.92rem}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:640px){.grid{grid-template-columns:1fr}}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+.box h2{font-size:.95rem;margin:0 0 6px}
+canvas{width:100%;display:block}
+.ctl{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:12px 0}
+.ctl label{font-size:.9rem;display:flex;align-items:center;gap:6px}
+input[type=range]{width:120px}
+button,select{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.res{font-size:1.05rem;font-weight:600;color:var(--acc)}
+.legend{font-size:.82rem;color:var(--mute);margin-top:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>자석과 코일의 상대 회전</h1>
+<p class="sub">자석은 중심에서 제자리 회전(반지름 1), 코일은 반지름 2의 원을 공전합니다. 오른쪽은 코일을 고정한 좌표계입니다.</p>
+<div class="ctl">
+<label>자석 주기 <input id="t1" type="range" min="1" max="8" step="0.5" value="2"><b id="t1v">2</b>초</label>
+<label>코일 주기 <input id="t2" type="range" min="1" max="8" step="0.5" value="3"><b id="t2v">3</b>초</label>
+<label>코일 방향 <select id="dir"><option value="1">같은 방향</option><option value="-1">반대 방향</option></select></label>
+<label>자석 반지름 <input id="ma" type="range" min="0.5" max="1.5" step="0.1" value="1"><b id="mav">1</b></label>
+<label>코일 거리 <input id="cd" type="range" min="1.5" max="4" step="0.1" value="2"><b id="cdv">2</b></label>
+<label>속도 <input id="sp" type="range" min="0.2" max="2" step="0.1" value="1"><b id="spv">1.0</b>배</label>
+<button id="pp">일시정지</button><button id="rs">처음부터</button>
+</div>
+<div class="res" id="res"></div>
+<div class="grid" style="margin-top:10px">
+<div class="box"><h2>실험실 좌표계 (둘 다 움직임)</h2><canvas id="c1" width="440" height="440"></canvas></div>
+<div class="box"><h2>코일 고정 좌표계 (자석만 돎)</h2><canvas id="c2" width="440" height="440"></canvas></div>
+</div>
+<div class="box" style="margin-top:12px"><h2>기전력·전류 세기 (기본 설정의 최대값 = 1)</h2><canvas id="c3" width="940" height="280"></canvas>
+<div class="res" id="pk" style="font-size:.95rem"></div><div class="legend">자석 양 끝의 극이 코일에 가까워지고 멀어질 때의 자속 변화로 계산했습니다. 극이 코일을 정면으로 향하는 순간(자속 최대)에 기전력이 0을 지나며 부호가 바뀌고, 자석이 코일과 수직인 순간에는 N극은 멀어지고 S극은 가까워져 같은 부호로 더해지므로 부호가 바뀌지 않고 작게 패입니다. 그래서 위, 아래, 아래, 위 모양이 됩니다. 저항이 일정하면 전류는 기전력에 비례하므로 같은 그래프로 읽으면 됩니다. 기본 설정(2초, 3초, 같은 방향, 반지름 1, 거리 2)의 최대값을 1로 잡았고, 주기를 줄이면 상대 회전이 빨라져 값이 커집니다.</div></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let t=0,run=true,last=null,hist=[];
+const TAU=Math.PI*2;
+function par(){const T1=+$('t1').value,T2=+$('t2').value,d=+$('dir').value,sp=+$('sp').value;
+ const a=+$('ma').value,D=Math.max(+$('cd').value,a+0.3);
+ return {T1,T2,d,sp,a,D,w1:TAU/T1,w2:d*TAU/T2}}
+let G={a:1,D:2,nm:1};
+function info(){const p=par();$('t1v').textContent=p.T1;$('t2v').textContent=p.T2;$('spv').textContent=p.sp.toFixed(1);
+ const w=p.w1-p.w2;const el=$('res');
+ if(Math.abs(w)<1e-9){el.textContent='상대 각속도 0: 코일 입장에서 자석이 정지해 보입니다 (기전력 없음)'}
+ else{const T=TAU/Math.abs(w);el.textContent='상대 주기 = '+T.toFixed(2).replace(/\.?0+$/,'')+'초  (1/'+p.T1+(p.d>0?' − ':' + ')+'1/'+p.T2+' = '+(Math.abs(w)/TAU).toFixed(3)+' 바퀴/초)'}
+ G.a=p.a;G.D=p.D;$('mav').textContent=p.a.toFixed(1);$('cdv').textContent=p.D.toFixed(1);
+ const mx=()=>{let m=0;for(let k=0;k<720;k++)m=Math.max(m,Math.abs(dPhi(k/720*TAU)));return m};
+ const sa=G.a,sD=G.D;G.a=1;G.D=2;G.base=mx()*Math.PI/3;G.a=sa;G.D=sD;
+ G.pk=mx()*Math.abs(w)/G.base;G.ym=nice(Math.max(G.pk,1e-6)*1.05);
+ $('pk').textContent='최대 기전력(전류) = '+G.pk.toFixed(2)+' (기준의 '+G.pk.toFixed(2)+'배)';
+ hist=[]}
+['t1','t2','dir','sp','ma','cd'].forEach(i=>$(i).addEventListener('input',info));
+$('pp').onclick=()=>{run=!run;$('pp').textContent=run?'일시정지':'재생'};
+$('rs').onclick=()=>{t=0;hist=[]};
+function scene(cv,rot,phiM,phiC){
+ const c=cv.getContext('2d'),W=cv.width,cx=W/2,cy=W/2,R=W*0.42/(G.D+0.4),A=G.a*R,DD=G.D*R;
+ c.clearRect(0,0,W,W);c.save();c.translate(cx,cy);c.rotate(rot);
+ c.strokeStyle=css('--line');c.lineWidth=1.5;c.setLineDash([5,5]);c.beginPath();c.arc(0,0,DD,0,TAU);c.stroke();c.setLineDash([]);
+ // magnet bar, half length R (radius 1)
+ c.save();c.rotate(-phiM);
+ c.lineWidth=Math.max(8,R*0.22);c.lineCap='butt';
+ c.strokeStyle=css('--n');c.beginPath();c.moveTo(0,0);c.lineTo(A,0);c.stroke();
+ c.strokeStyle=css('--s');c.beginPath();c.moveTo(0,0);c.lineTo(-A,0);c.stroke();
+ c.fillStyle='#fff';c.font='bold 14px sans-serif';c.textAlign='center';c.textBaseline='middle';
+ c.fillText('N',A*0.6,0);c.fillText('S',-A*0.6,0);c.restore();
+ // coil at angle phiC on radius 2R, axis radial
+ c.save();c.rotate(-phiC);c.translate(DD,0);
+ c.fillStyle=css('--panel');c.strokeStyle=css('--coil');c.lineWidth=3;
+ c.beginPath();c.rect(-R*0.38,-9,R*0.76,18);c.fill();c.stroke();
+ c.beginPath();for(let k=-2;k<=2;k++){c.moveTo(k*R*0.14,-9);c.lineTo(k*R*0.14,9)}c.lineWidth=1.5;c.stroke();
+ c.strokeStyle=css('--mute');c.lineWidth=1;c.setLineDash([3,4]);c.beginPath();c.moveTo(-R*0.38,0);c.lineTo(-DD,0);c.stroke();c.setLineDash([]);
+ c.restore();c.restore();
+ c.fillStyle=css('--mute');c.font='12px sans-serif';c.textAlign='left';c.fillText('자석 반지름 '+G.a.toFixed(1)+' · 코일 거리 '+G.D.toFixed(1),8,18)}
+function graph(){
+ const cv=$('c3'),c=cv.getContext('2d'),W=cv.width,H=cv.height,L=64,B=36,T=14,Rt=14,pw=W-L-Rt,ph=H-T-B,ym=G.ym||1,span=12;
+ c.clearRect(0,0,W,H);c.font='13px sans-serif';
+ const Y=v=>T+ph/2-v/ym*ph/2,mut=css('--mute'),ln=css('--line');
+ const t0=t-span,X=tt=>L+(tt-t0)/span*pw;
+ c.textAlign='right';c.textBaseline='middle';
+ [-1,-.5,0,.5,1].forEach(f=>{const v=f*ym;c.strokeStyle=f===0?mut:ln;c.lineWidth=f===0?1.5:1;c.beginPath();c.moveTo(L,Y(v));c.lineTo(W-Rt,Y(v));c.stroke();
+  c.fillStyle=mut;c.fillText((v>0?'+':'')+(Math.abs(v)<1?v.toFixed(2):v.toFixed(1)),L-8,Y(v))});
+ c.textAlign='center';c.textBaseline='top';
+ for(let k=Math.ceil(t0/2)*2;k<=t;k+=2){const x=X(k);c.strokeStyle=ln;c.lineWidth=1;c.beginPath();c.moveTo(x,T);c.lineTo(x,T+ph);c.stroke();
+  c.strokeStyle=mut;c.beginPath();c.moveTo(x,T+ph/2-4);c.lineTo(x,T+ph/2+4);c.stroke();c.fillStyle=mut;c.fillText(k+'',x,T+ph+6)}
+ c.fillStyle=mut;c.textAlign='right';c.fillText('시간 (초)',W-Rt,H-16);
+ c.save();c.translate(14,T+ph/2);c.rotate(-Math.PI/2);c.textAlign='center';c.fillText('기전력 · 전류 (상대값)',0,0);c.restore();
+ c.strokeStyle=mut;c.lineWidth=1.5;c.strokeRect(L,T,pw,ph);
+ if(hist.length<2)return;
+ c.save();c.beginPath();c.rect(L,T,pw,ph);c.clip();
+ c.strokeStyle=css('--acc');c.lineWidth=2.5;c.beginPath();
+ hist.forEach((h,i)=>{const x=X(h[0]),y=Y(h[1]);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();
+ const h=hist[hist.length-1];c.fillStyle=css('--acc');c.beginPath();c.arc(X(h[0]),Y(h[1]),5,0,TAU);c.fill();c.restore();
+ c.fillStyle=css('--acc');c.textAlign='right';c.textBaseline='bottom';c.fillText('현재 '+(h[1]>=0?'+':'')+h[1].toFixed(2),W-Rt-6,T+ph-4)}
+function PHI(th){const c=Math.cos(th),a=G.a,D=G.D,n=D*D+a*a,k=2*a*D;
+ return (D-a*c)/Math.pow(n-k*c,1.5)-(D+a*c)/Math.pow(n+k*c,1.5)}
+function dPhi(th){const h=1e-3;return -(PHI(th+h)-PHI(th-h))/(2*h)}
+function emf(th,w){return dPhi(th)*w/G.base}
+function nice(x){const e=Math.pow(10,Math.floor(Math.log10(x))),f=x/e;return (f<=1?1:f<=2?2:f<=5?5:10)*e}
+function frame(ts){
+ const p=par();if(last===null)last=ts;const dt=(ts-last)/1000;last=ts;
+ if(run)t+=dt*p.sp;
+ const pm=p.w1*t+Math.PI/2,pc=p.w2*t;
+ scene($('c1'),0,pm,pc);scene($('c2'),pc,pm,pc);
+ if(run){hist.push([t,emf(pm-pc,p.w1-p.w2)]);while(hist.length&&hist[0][0]<t-12)hist.shift()}
+ graph();requestAnimationFrame(frame)}
+info();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
